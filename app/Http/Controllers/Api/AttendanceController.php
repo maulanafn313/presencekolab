@@ -52,6 +52,12 @@ class AttendanceController extends Controller
                 ->orderBy('created_at', 'desc')
                 ->paginate($perPage);
 
+            $media = app(\App\Services\KroomboxMedia::class);
+            foreach ($attendances->items() as $att) {
+                $att->foto_masuk = $media->url($att->foto_masuk);
+                $att->foto_pulang = $media->url($att->foto_pulang);
+            }
+
             return response()->json([
                 'ok' => true,
                 'message' => 'Berhasil mengambil data absensi',

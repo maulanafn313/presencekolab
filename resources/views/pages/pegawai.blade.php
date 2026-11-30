@@ -20,6 +20,10 @@
         <!-- Pegawai: Laporan Bulanan -->
         <?php try { require __DIR__ . '/laporan_bulanan_pegawai.blade.php'; } catch (Throwable $e) {} ?>
 
+        <?php if (!isAdmin()): ?>
+            <?php try { require __DIR__ . '/profil_pegawai.blade.php'; } catch (Throwable $e) {} ?>
+        <?php endif; ?>
+
         <?php if (isAdmin()): ?>
             <?php try { require __DIR__ . '/kelola_member.blade.php'; } catch (Throwable $e) {} ?>
             <?php try { require __DIR__ . '/data_presensi.blade.php'; } catch (Throwable $e) {} ?>

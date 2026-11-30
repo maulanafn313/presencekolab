@@ -88,6 +88,27 @@ class SecurityAccessTest extends TestCase
         $this->assertCount(128, json_decode($result['embedding'], true));
     }
 
+    public function test_employee_profile_update_is_self_only_and_photo_requires_embedding(): void
+    {
+        $base = ['nama' => 'Baru', 'prodi' => 'TI', 'email' => 'a@x.id', 'nim' => '999'];
+
+        $this->assertSame(403, $this->profile('admin', $base)['status']);
+
+        $ok = $this->profile('pegawai', $base);
+        $this->assertSame(200, $ok['status']);
+        $this->assertSame('Baru', $ok['user']['nama']);
+        $this->assertSame('111', $ok['user']['nim']); // NIM tidak bisa diubah pegawai
+
+        $dup = $this->profile('pegawai', ['email' => 'b@x.id'] + $base);
+        $this->assertSame(422, $dup['status']);
+        $this->assertSame('a@x.id', $dup['user']['email']);
+
+        $noFace = $this->profile('pegawai', ['foto' => 'data:image/jpeg;base64,'.base64_encode('x')] + $base);
+        $this->assertSame(422, $noFace['status']);
+        $this->assertSame('old.jpg', $noFace['user']['foto_base64']);
+        $this->assertSame('original', $noFace['user']['face_embedding_128']);
+    }
+
     public function test_user_serialization_does_not_expose_reset_or_biometric_secrets(): void
     {
         $user = new User;
@@ -97,6 +118,14 @@ class SecurityAccessTest extends TestCase
             'facial_geometry' => '{}', 'feature_vector' => '[]',
         ]);
         $this->assertSame(['nama' => 'Test'], $user->toArray());
+    }
+
+    private function profile(string $role, array $post): array
+    {
+        $process = new Process([PHP_BINARY, base_path('tests/Fixtures/legacy_profile.php'), $role, json_encode($post)]);
+        $process->mustRun();
+
+        return json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
     }
 
     private function legacy(string $role, string $action, string $method = 'GET'): array

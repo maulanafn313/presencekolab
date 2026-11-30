@@ -40,6 +40,12 @@
                 <button data-tab="laporan-bulanan" class="tab-link w-full text-left py-2.5 px-4 font-semibold text-gray-600 hover:bg-blue-50 hover:text-blue-600 rounded-xl transition duration-300 flex items-center gap-3">
                     <i class="fi fi-sr-document-signed text-lg w-6"></i> Laporan Bulanan
                 </button>
+                <button type="button" onclick="window.openLeaveRequest?.()" class="w-full text-left py-2.5 px-4 font-semibold text-gray-600 hover:bg-blue-50 hover:text-blue-600 rounded-xl transition duration-300 flex items-center gap-3">
+                    <i class="fi fi-sr-calendar-clock text-lg w-6"></i> Izin / Sakit / Cuti
+                </button>
+                <button data-tab="profil"class="tab-link w-full text-left py-2.5 px-4 font-semibold text-gray-600 hover:bg-blue-50 hover:text-blue-600 rounded-xl transition duration-300 flex items-center gap-3">
+                    <i class="fi fi-sr-user-pen text-lg w-6"></i> Edit Profil
+                </button>
             <?php endif; ?>
         </nav>
     </div>

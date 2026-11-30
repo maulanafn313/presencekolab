@@ -288,10 +288,8 @@ if ($action === 'get_attendance') {
     }
 }
 
+// Publik: log presensi hari ini tampil di landing page presensi masuk/pulang tanpa login.
 if ($action === 'get_today_attendance') {
-    if (! isAdmin()) {
-        $archivedExcludeQuery .= ' AND a.user_id = '.(int) $_SESSION['user']['id'];
-    }
     $type = $_POST['type'] ?? 'masuk';
     $today = getNetworkTime()->format('Y-m-d');
 
@@ -342,6 +340,11 @@ if ($action === 'get_today_attendance') {
         if (isset($row['screenshot_pulang']) && strpos($row['screenshot_pulang'], 'data:image/') === 0 && strlen($row['screenshot_pulang']) < 500) {
             $row['screenshot_pulang'] = $placeholder;
         }
+        foreach (['foto_masuk', 'screenshot_masuk', 'foto_pulang', 'screenshot_pulang'] as $col) {
+            if (isset($row[$col])) {
+                $row[$col] = mediaUrl($row[$col]);
+            }
+        }
 
         if ($type === 'masuk') {
             $row['ekspresi_masuk_label'] = translateExpression($row['ekspresi_masuk'] ?? null);
@@ -388,7 +391,7 @@ if ($action === 'get_attendance_evidence') {
         $stmt = $pdo->prepare('SELECT bukti FROM attendance_notes WHERE id = ?');
         $stmt->execute([$id]);
         $res = $stmt->fetch();
-        jsonResponse(['ok' => true, 'image' => $res ? $res['bukti'] : null]);
+        jsonResponse(['ok' => true, 'image' => $res ? mediaUrl($res['bukti']) : null]);
     } else {
         $column = '';
         $altColumn = '';
@@ -425,7 +428,9 @@ if ($action === 'get_attendance_evidence') {
         $landmark = $lmCol ? ($row[$lmCol] ?? null) : null;
 
         // If image is a path, try to read it
-        if ($img && strpos($img, 'data:image/') !== 0) {
+        if (\App\Services\KroomboxMedia::isRef($img)) {
+            $img = mediaUrl($img);
+        } elseif ($img && strpos($img, 'data:image/') !== 0) {
             // Strip public/ if present because public_path() already points to public folder
             $cleanPath = strpos($img, 'public/') === 0 ? substr($img, 7) : $img;
             $fullPath = public_path($cleanPath);
@@ -618,7 +623,7 @@ if ($action === 'admin_update_attendance' && $_SERVER['REQUEST_METHOD'] === 'POS
     }
 
     // Get current attendance record to check if ket is being changed to izin/sakit
-    $currentStmt = $pdo->prepare('SELECT user_id, DATE(jam_masuk_iso) as attendance_date, ket FROM attendance WHERE id = :id');
+    $currentStmt = $pdo->prepare('SELECT user_id, DATE(jam_masuk_iso) as attendance_date, ket, bukti_izin_sakit FROM attendance WHERE id = :id');
     $currentStmt->execute([':id' => $id]);
     $currentRecord = $currentStmt->fetch();
 
@@ -684,14 +689,22 @@ if ($action === 'admin_update_attendance' && $_SERVER['REQUEST_METHOD'] === 'POS
         $params[':jpiso'] = $_POST['jam_pulang_iso'];
     }
 
+    // Hanya gambar baru (data URL) yang disimpan, langsung ke CDN bila aktif; URL tampilan
+    // (mis. signed URL CDN yang kedaluwarsa) atau nilai kosong tidak boleh menimpa foto lama.
+    $newMedia = [];
+    foreach (['foto_masuk', 'foto_pulang', 'bukti_izin_sakit'] as $f) {
+        if (str_starts_with((string) ($_POST[$f] ?? ''), 'data:image/')) {
+            $newMedia[$f] = app(\App\Services\KroomboxMedia::class)->store($_POST[$f], "attendance-$id-$f-".uniqid().'.jpg') ?? $_POST[$f];
+        }
+    }
+
     // Handle other fields
     foreach ($fields as $f) {
         if ($f !== 'jam_masuk' && $f !== 'jam_pulang') { // Skip jam_masuk and jam_pulang as they're handled above
-            if (isset($_POST[$f])) {
-                // Prevent overwriting existing photos/evidence with empty data
-                if (in_array($f, ['foto_masuk', 'foto_pulang', 'bukti_izin_sakit']) && $_POST[$f] === '') {
-                    continue;
-                }
+            if (array_key_exists($f, $newMedia)) {
+                $set[] = "$f = :$f";
+                $params[":$f"] = $newMedia[$f];
+            } elseif (isset($_POST[$f]) && ! in_array($f, ['foto_masuk', 'foto_pulang', 'bukti_izin_sakit'], true)) {
                 $set[] = "$f = :$f";
                 $params[":$f"] = $_POST[$f] !== '' ? $_POST[$f] : null;
             }
@@ -731,7 +744,7 @@ if ($action === 'admin_update_attendance' && $_SERVER['REQUEST_METHOD'] === 'POS
                 ':id' => $existingNote['id'],
                 ':type' => $newKet,
                 ':keterangan' => $_POST['alasan_izin_sakit'] ?: 'Tidak ada keterangan',
-                ':bukti' => $_POST['bukti_izin_sakit'] ?? '',
+                ':bukti' => $newMedia['bukti_izin_sakit'] ?? $currentRecord['bukti_izin_sakit'] ?? '',
             ]);
 
             if ($result) {
@@ -754,7 +767,7 @@ if ($action === 'admin_update_attendance' && $_SERVER['REQUEST_METHOD'] === 'POS
                 ':date' => $currentRecord['attendance_date'],
                 ':type' => $newKet,
                 ':keterangan' => $_POST['alasan_izin_sakit'] ?: 'Tidak ada keterangan',
-                ':bukti' => $_POST['bukti_izin_sakit'] ?? '',
+                ':bukti' => $newMedia['bukti_izin_sakit'] ?? $currentRecord['bukti_izin_sakit'] ?? '',
             ]);
 
             if ($result) {
@@ -882,7 +895,8 @@ if ($action === 'update_bukti_izin_sakit' && $_SERVER['REQUEST_METHOD'] === 'POS
             jsonResponse(['ok' => false, 'message' => $sizeCheck['message']], 400);
         }
 
-        // Update bukti
+        // Update bukti (ke CDN bila aktif; gagal = tetap base64 seperti sebelumnya)
+        $bukti = app(\App\Services\KroomboxMedia::class)->store($bukti, "attendance_notes-$user_id-".uniqid().'.jpg') ?? $bukti;
         $stmt = $pdo->prepare('UPDATE attendance_notes SET bukti = :bukti WHERE user_id = :user_id AND `date` = :date');
         $stmt->execute([':bukti' => $bukti, ':user_id' => $user_id, ':date' => $date]);
     } else {

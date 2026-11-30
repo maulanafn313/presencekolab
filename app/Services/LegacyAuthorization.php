@@ -8,12 +8,13 @@ final class LegacyAuthorization
 {
     public static function status(PDO $pdo, array $session, string $action, array $input): int
     {
-        if (in_array($action, ['login', 'register', 'forgot_password', 'get_settings', 'search_address', 'reverse_geocode', 'get_public_daily_report_stats', 'get_member_photo'], true)) {
+        if (in_array($action, ['login', 'register', 'forgot_password', 'get_settings', 'search_address', 'reverse_geocode', 'get_public_daily_report_stats', 'get_member_photo', 'get_today_attendance'], true)) {
             return 200;
         }
         $user = $session['user'] ?? [];
         if (empty($user['id'])) {
-            return 401;
+            // Mode kiosk: presensi masuk/pulang dari landing page tanpa login.
+            return in_array($action, ['get_members', 'get_clockin_location', 'save_attendance'], true) ? 200 : 401;
         }
         if (($user['role'] ?? null) === 'admin') {
             return 200;

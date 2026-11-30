@@ -4,7 +4,9 @@
 // Variables in scope: $pdo, $action, $archivedExcludeQuery, $archivedExcludeUsersQuery
 
 if ($action === 'get_members') {
-    $light = ($_GET['light'] ?? '0') === '1';
+    // Tamu = kiosk presensi landing page: semua pegawai, hanya data untuk pengenalan wajah.
+    $guest = empty($_SESSION['user']['id']);
+    $light = $guest || ($_GET['light'] ?? '0') === '1';
     $noEmbeddings = ($_GET['no_embeddings'] ?? '0') === '1';
 
     $fields = "id, role, email, nim, nama, prodi, startup, reset_requested_at, (CASE WHEN foto_base64 IS NOT NULL AND foto_base64 != '' THEN 1 ELSE 0 END) as has_foto";
@@ -28,9 +30,12 @@ if ($action === 'get_members') {
         $fields .= ", (SELECT GROUP_CONCAT(ig.nama ORDER BY ig.nama SEPARATOR '||') FROM intern_group_members igm JOIN intern_groups ig ON ig.id = igm.group_id WHERE igm.user_id = users.id AND ig.is_archived = 0) as kelompok";
     }
 
-    $selfFilter = isAdmin() ? '' : ' AND id = '.(int) $_SESSION['user']['id'];
+    $selfFilter = isAdmin() || $guest ? '' : ' AND id = '.(int) $_SESSION['user']['id'];
     $stmt = $pdo->query("SELECT $fields FROM users WHERE role='pegawai' AND $archivedExcludeUsersQuery $selfFilter");
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    if ($guest) {
+        $rows = array_map(fn ($r) => array_intersect_key($r, array_flip(['id', 'nim', 'nama', 'has_foto', 'foto_base64', 'face_embedding'])), $rows);
+    }
 
     // Ensure foto_base64 is a valid URL or base64 data + Pre-crop for 20x speed
     foreach ($rows as &$row) {
@@ -301,6 +306,72 @@ if ($action === 'delete_member' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     triggerDatabaseBackup();
 
     jsonResponse(['ok' => true]);
+}
+
+// Pegawai memperbarui profil sendiri. NIM & startup tetap dikelola admin.
+if ($action === 'update_my_profile' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (($_SESSION['user']['role'] ?? null) !== 'pegawai') {
+        jsonResponse(['ok' => false, 'message' => 'Hanya pegawai yang dapat mengubah profil di sini.'], 403);
+    }
+    $uid = (int) $_SESSION['user']['id'];
+    $nama = trim($_POST['nama'] ?? '');
+    $prodi = trim($_POST['prodi'] ?? '');
+    $email = trim($_POST['email'] ?? '');
+    $foto = $_POST['foto'] ?? '';
+    $embedding = $_POST['embedding'] ?? null;
+    $landmarks = $_POST['landmarks'] ?? null;
+
+    if ($nama === '' || $prodi === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        jsonResponse(['ok' => false, 'message' => 'Nama, prodi, dan email valid wajib diisi.'], 422);
+    }
+    if (mb_strlen($nama) > 100 || mb_strlen($prodi) > 100 || strlen($email) > 150) {
+        jsonResponse(['ok' => false, 'message' => 'Data terlalu panjang.'], 422);
+    }
+    $check = $pdo->prepare('SELECT id FROM users WHERE email = :email AND id != :id LIMIT 1');
+    $check->execute([':email' => $email, ':id' => $uid]);
+    if ($check->fetch()) {
+        jsonResponse(['ok' => false, 'message' => 'Email sudah digunakan akun lain.'], 422);
+    }
+
+    $setParts = ['nama = :nama', 'prodi = :prodi', 'email = :email'];
+    $params = [':nama' => $nama, ':prodi' => $prodi, ':email' => $email, ':id' => $uid];
+
+    if ($foto !== '') {
+        // Foto baru wajib disertai embedding wajah agar presensi langsung mengenali pola wajah baru.
+        if (! str_starts_with($foto, 'data:image/') || ! checkImageSize($foto, 1)['valid']) {
+            jsonResponse(['ok' => false, 'message' => 'Foto tidak valid atau lebih dari 1MB.'], 422);
+        }
+        try {
+            \App\Services\FaceEmbeddingInput::validate($embedding, $landmarks);
+        } catch (InvalidArgumentException $e) {
+            jsonResponse(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+        $saved = saveBase64Image($foto, 'users');
+        if (! is_string($saved) || ! str_starts_with($saved, 'storage/')) {
+            jsonResponse(['ok' => false, 'message' => 'Gagal menyimpan foto.'], 500);
+        }
+        $setParts[] = 'foto_base64 = :foto';
+        $setParts[] = 'face_embedding_128 = :embedding';
+        $setParts[] = 'face_landmarks = :landmarks';
+        $params[':foto'] = $saved;
+        $params[':embedding'] = $embedding;
+        $params[':landmarks'] = $landmarks ?: null;
+    }
+
+    $pdo->prepare('UPDATE users SET '.implode(', ', $setParts)." WHERE id = :id AND role = 'pegawai'")->execute($params);
+
+    $_SESSION['user']['nama'] = $nama;
+    $_SESSION['user']['prodi'] = $prodi;
+    $_SESSION['user']['email'] = $email;
+    if (isset($params[':foto'])) {
+        $_SESSION['user']['foto_base64'] = $params[':foto'];
+    }
+
+    jsonResponse([
+        'ok' => true,
+        'message' => $foto !== '' ? 'Profil dan data wajah berhasil diperbarui.' : 'Profil berhasil diperbarui.',
+        'avatar' => getAvatarUrl($_SESSION['user']['foto_base64'] ?? '', $nama),
+    ]);
 }
 
 if ($action === 'get_user_info') {
