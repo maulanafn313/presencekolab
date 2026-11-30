@@ -38,6 +38,15 @@ return [
         'url' => env('PORTAL_URL', 'https://portal.kolab.top'),
     ],
 
+    // CDN Kroombox untuk foto presensi & bukti izin. `enabled` baru dinyalakan
+    // setelah hotlink protection terbukti menolak akses tanpa signature.
+    'kroombox' => [
+        'url' => env('KROOMBOX_URL', 'https://api-cdn.kroombox.com'),
+        'key' => env('KROOMBOX_API_KEY'),
+        'project' => env('KROOMBOX_PROJECT_ID'),
+        'enabled' => (bool) env('KROOMBOX_OFFLOAD_ENABLED', false),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

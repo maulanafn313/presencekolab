@@ -16,16 +16,34 @@ if ($action === 'submit_help_request' && $_SERVER['REQUEST_METHOD'] === 'POST') 
     $values = [':u', ':t'];
 
     if ($type === 'past_attendance') {
-        $fields = array_merge($fields, ['alasan_izin', 'jenis_izin', 'bukti_izin', 'tanggal']);
-        $values = array_merge($values, [':alasan', ':jenis', ':bukti', ':tanggal']);
-        $params[':alasan'] = $_POST['alasan_izin'] ?? '';
-        $params[':jenis'] = $_POST['jenis_izin'] ?? 'izin';
+        // Pengajuan izin / sakit / cuti untuk satu tanggal atau rentang, menunggu konfirmasi admin.
+        $jenis = $_POST['jenis_izin'] ?? 'izin';
+        $alasan = trim($_POST['alasan_izin'] ?? '');
+        $mulai = DateTime::createFromFormat('!Y-m-d', $_POST['tanggal'] ?? '');
+        $selesai = ($_POST['tanggal_selesai'] ?? '') !== '' ? DateTime::createFromFormat('!Y-m-d', $_POST['tanggal_selesai']) : $mulai;
         $bukti = $_POST['bukti_izin'] ?? null;
-        if ($bukti && strpos($bukti, 'data:image/') === 0) {
-            $bukti = saveBase64Image($bukti, 'help_requests');
+        if (! in_array($jenis, ['izin', 'sakit', 'cuti'], true)) {
+            jsonResponse(['ok' => false, 'message' => 'Jenis pengajuan tidak valid'], 422);
         }
-        $params[':bukti'] = $bukti;
-        $params[':tanggal'] = $_POST['tanggal'] ?? date('Y-m-d');
+        if (! $mulai || ! $selesai || $selesai < $mulai || $mulai->diff($selesai)->days > 30) {
+            jsonResponse(['ok' => false, 'message' => 'Rentang tanggal tidak valid (maksimal 31 hari).'], 422);
+        }
+        if ($alasan === '') {
+            jsonResponse(['ok' => false, 'message' => 'Alasan wajib diisi'], 422);
+        }
+        if ($bukti && (strpos($bukti, 'data:image/') !== 0 || ! checkImageSize($bukti, 5)['valid'])) {
+            jsonResponse(['ok' => false, 'message' => 'Bukti harus berupa gambar maksimal 5MB'], 422);
+        }
+        if (! $bukti && $jenis !== 'cuti') {
+            jsonResponse(['ok' => false, 'message' => 'Bukti wajib diupload untuk izin/sakit'], 422);
+        }
+        $fields = array_merge($fields, ['alasan_izin', 'jenis_izin', 'bukti_izin', 'tanggal', 'tanggal_selesai']);
+        $values = array_merge($values, [':alasan', ':jenis', ':bukti', ':tanggal', ':selesai']);
+        $params[':alasan'] = $alasan;
+        $params[':jenis'] = $jenis;
+        $params[':bukti'] = $bukti ? saveBase64Image($bukti, 'help_requests') : null; // ke CDN Kroombox
+        $params[':tanggal'] = $mulai->format('Y-m-d');
+        $params[':selesai'] = $selesai->format('Y-m-d');
     } elseif ($type === 'late_attendance') {
         $fields = array_merge($fields, ['tanggal', 'jam_masuk', 'jam_pulang', 'bukti_presensi', 'lokasi_presensi', 'attendance_type', 'attendance_reason']);
         $values = array_merge($values, [':tanggal', ':jm', ':jp', ':bukti', ':lokasi', ':att_type', ':att_reason']);
@@ -81,7 +99,7 @@ if ($action === 'get_user_help_requests') {
     try {
         $stmt = $pdo->prepare(
             'SELECT id, request_type, status, admin_note, created_at,
-                        tanggal, jenis_izin, alasan_izin,
+                        tanggal, tanggal_selesai, jenis_izin, alasan_izin,
                         jam_masuk, jam_pulang, attendance_type, attendance_reason,
                         bug_description, is_read_by_user
                  FROM admin_help_requests
@@ -98,7 +116,7 @@ if ($action === 'get_user_help_requests') {
         try {
             $stmt2 = $pdo->prepare(
                 'SELECT id, request_type, status, admin_note, created_at,
-                            tanggal, jenis_izin, alasan_izin,
+                            tanggal, tanggal_selesai, jenis_izin, alasan_izin,
                             jam_masuk, jam_pulang, attendance_type, attendance_reason,
                             bug_description, is_read_by_user
                      FROM admin_help_requests
@@ -142,7 +160,7 @@ if ($action === 'admin_get_help_notifications') {
         jsonResponse(['error' => 'Forbidden'], 403);
     }
 
-    $stmt = $pdo->query("SELECT r.id, r.user_id, r.request_type, r.tanggal, r.jam_masuk, r.jam_pulang, r.alasan_izin, r.jenis_izin, r.lokasi_presensi, r.bug_description, r.status, r.admin_note, r.created_at, u.nama, u.nim FROM admin_help_requests r JOIN users u ON u.id = r.user_id WHERE r.status = 'pending' AND r.$archivedExcludeQuery ORDER BY r.created_at DESC");
+    $stmt = $pdo->query("SELECT r.id, r.user_id, r.request_type, r.tanggal, r.tanggal_selesai, r.jam_masuk, r.jam_pulang, r.alasan_izin, r.jenis_izin, r.lokasi_presensi, r.bug_description, r.status, r.admin_note, r.created_at, u.nama, u.nim FROM admin_help_requests r JOIN users u ON u.id = r.user_id WHERE r.status = 'pending' AND r.$archivedExcludeQuery ORDER BY r.created_at DESC");
     $rows = $stmt->fetchAll();
     jsonResponse(['ok' => true, 'data' => $rows]);
 }
@@ -152,7 +170,7 @@ if ($action === 'admin_get_all_help_requests') {
         jsonResponse(['error' => 'Forbidden'], 403);
     }
 
-    $stmt = $pdo->query("SELECT r.id, r.user_id, r.request_type, r.tanggal, r.jam_masuk, r.jam_pulang, r.alasan_izin, r.jenis_izin, r.lokasi_presensi, r.bug_description, r.status, r.admin_note, r.created_at, u.nama, u.nim FROM admin_help_requests r JOIN users u ON u.id = r.user_id WHERE r.$archivedExcludeQuery ORDER BY r.created_at DESC");
+    $stmt = $pdo->query("SELECT r.id, r.user_id, r.request_type, r.tanggal, r.tanggal_selesai, r.jam_masuk, r.jam_pulang, r.alasan_izin, r.jenis_izin, r.lokasi_presensi, r.bug_description, r.status, r.admin_note, r.created_at, u.nama, u.nim FROM admin_help_requests r JOIN users u ON u.id = r.user_id WHERE r.$archivedExcludeQuery ORDER BY r.created_at DESC");
     $rows = $stmt->fetchAll();
     jsonResponse(['ok' => true, 'data' => $rows]);
 }
@@ -166,6 +184,8 @@ if ($action === 'admin_get_help_request_detail') {
     $stmt->execute([$id]);
     $row = $stmt->fetch();
     if ($row) {
+        $row['bukti_izin'] = mediaUrl($row['bukti_izin'] ?? null);
+        $row['bukti_presensi'] = mediaUrl($row['bukti_presensi'] ?? null);
         jsonResponse(['ok' => true, 'data' => $row]);
     } else {
         jsonResponse(['ok' => false, 'message' => 'Detail tidak ditemukan'], 404);
@@ -205,15 +225,24 @@ if ($action === 'admin_handle_help_request' && $_SERVER['REQUEST_METHOD'] === 'P
 
         if (($status === 'approved' || $status === 'solved') && $req['request_type'] !== 'bug_report' && ! $skipAttendanceSideEffects) {
             if ($req['request_type'] === 'past_attendance') {
-                // Insert into attendance_notes
+                // Insert into attendance_notes, satu baris per tanggal.
+                // attendance_notes.type hanya izin/sakit, jadi cuti dicatat sebagai izin berketerangan "Cuti: ...".
                 $ins = $pdo->prepare('INSERT INTO attendance_notes (user_id, date, type, keterangan, bukti) VALUES (:u, :d, :t, :k, :b) ON DUPLICATE KEY UPDATE type=VALUES(type), keterangan=VALUES(keterangan), bukti=VALUES(bukti)');
-                $ins->execute([
-                    ':u' => $req['user_id'],
-                    ':d' => $req['tanggal'],
-                    ':t' => $req['jenis_izin'],
-                    ':k' => $req['alasan_izin'],
-                    ':b' => $req['bukti_izin'],
-                ]);
+                $isCuti = $req['jenis_izin'] === 'cuti';
+                $start = new DateTime($req['tanggal']);
+                $end = new DateTime(($req['tanggal_selesai'] ?? null) ?: $req['tanggal']);
+                for ($d = clone $start; $d <= $end; $d->modify('+1 day')) {
+                    if ($start != $end && (int) $d->format('N') >= 6) {
+                        continue; // rentang: Sabtu/Minggu bukan hari kerja
+                    }
+                    $ins->execute([
+                        ':u' => $req['user_id'],
+                        ':d' => $d->format('Y-m-d'),
+                        ':t' => $isCuti ? 'izin' : $req['jenis_izin'],
+                        ':k' => $isCuti ? 'Cuti: '.$req['alasan_izin'] : $req['alasan_izin'],
+                        ':b' => $req['bukti_izin'],
+                    ]);
+                }
             } elseif ($req['request_type'] === 'diff_location_checkout') {
                 // Admin approves checkout with different location
                 // Find today's attendance record for this user
@@ -391,7 +420,12 @@ if ($action === 'pegawai_get_notifications') {
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
-    $rows = $stmt->fetchAll();
+    $rows = array_map(function ($r) {
+        $r['bukti_izin'] = mediaUrl($r['bukti_izin'] ?? null);
+        $r['bukti_presensi'] = mediaUrl($r['bukti_presensi'] ?? null);
+
+        return $r;
+    }, $stmt->fetchAll());
     jsonResponse(['ok' => true, 'data' => $rows]);
 }
 

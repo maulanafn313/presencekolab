@@ -30,6 +30,11 @@
                                 <p class="text-xs text-gray-500 uppercase font-bold tracking-wider mb-1">Signed in as</p>
                                 <p class="text-sm font-medium text-gray-800 truncate"><?php echo htmlspecialchars($_SESSION['user']['email'] ?? ''); ?></p>
                             </div>
+                            <?php if (!isAdmin()): ?>
+                            <a href="?page=profil" class="block px-4 py-3 text-sm text-gray-700 hover:bg-blue-50 transition-colors flex items-center gap-2">
+                                <i class="fi fi-sr-user-pen"></i> Edit Profil
+                            </a>
+                            <?php endif; ?>
                             <a href="?page=logout" class="block px-4 py-3 text-sm text-red-600 hover:bg-red-50 transition-colors flex items-center gap-2">
                                 <i class="fi fi-sr-sign-out-alt"></i> Logout
                             </a>

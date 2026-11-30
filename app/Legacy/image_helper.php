@@ -41,6 +41,15 @@ function saveBase64Image($base64String, $subDir)
         return $base64String; // Bukan base64 atau kosong
     }
 
+    // Foto presensi & bukti izin langsung ke CDN Kroombox; foto profil tetap lokal.
+    if (str_starts_with($subDir, 'attendance') || $subDir === 'help_requests') {
+        $ext = preg_match('#^data:image/(png|webp)#i', $base64String, $m) ? strtolower($m[1]) : 'jpg';
+        $ref = app(\App\Services\KroomboxMedia::class)->store($base64String, str_replace('/', '-', $subDir).'-'.uniqid().'.'.$ext);
+        if ($ref) {
+            return $ref;
+        }
+    }
+
     try {
         $parts = explode(',', $base64String, 2);
         if (count($parts) !== 2) {
@@ -158,3 +167,12 @@ function return_bytes($val)
 }
 
 // Google Authenticator Helper Functions
+
+/**
+ * Ubah nilai kolom foto menjadi src gambar. Referensi CDN "kb:<id>" menjadi signed URL;
+ * data URL / path lama dikembalikan apa adanya.
+ */
+function mediaUrl($value)
+{
+    return \App\Services\KroomboxMedia::isRef($value) ? app(\App\Services\KroomboxMedia::class)->url($value) : $value;
+}

@@ -1037,7 +1037,9 @@ async function handleRecognition(nim, expression) {
     isDetectionPaused = true;
     
     if (typeof speak === 'function') speak('Wajah dikenali. Mohon konfirmasi data Anda.');
-    
+    // GPS bisa butuh hingga ~30 detik; tampilkan progres agar tidak terlihat macet.
+    statusMessage('Wajah dikenali. Mengambil lokasi Anda...', 'bg-blue-100 text-blue-700');
+
     try {
         // Ambil landmark wajah (ringan) DAN screenshot terkompresi (visual)
         const landmarks = window.lastDetectionForLandmark ? extractFaceLandmarks(window.lastDetectionForLandmark) : null;
@@ -1793,7 +1795,9 @@ function renderLogMasuk() {
             buktiHtml = `<button onclick="showExpiredModal()" class="px-2 py-1 bg-gray-100 text-gray-500 rounded-lg text-[10px] font-bold uppercase hover:bg-gray-200 transition-colors mx-auto block shadow-sm border border-gray-200" title="Foto sudah expired">${label}</button>`;
         } else if (photoData) {
             let imgSrc = photoData;
-            if (!imgSrc.startsWith('data:image/') && !imgSrc.startsWith('storage/') && !imgSrc.startsWith('attendance/')) {
+            if (/^https?:/.test(imgSrc)) {
+                // URL CDN (signed) dipakai apa adanya
+            } else if (!imgSrc.startsWith('data:image/') && !imgSrc.startsWith('storage/') && !imgSrc.startsWith('attendance/')) {
                 imgSrc = '/storage/attendance/' + photoData;
             } else if (imgSrc.startsWith('attendance/')) {
                 imgSrc = '/storage/' + photoData;
@@ -1851,7 +1855,9 @@ function renderLogPulang() {
             buktiHtml = `<button onclick="showExpiredModal()" class="px-2 py-1 bg-gray-100 text-gray-500 rounded-lg text-[10px] font-bold uppercase hover:bg-gray-200 transition-colors mx-auto block shadow-sm border border-gray-200" title="Foto sudah expired">${label}</button>`;
         } else if (photoData) {
             let imgSrc = photoData;
-            if (!imgSrc.startsWith('data:image/') && !imgSrc.startsWith('storage/') && !imgSrc.startsWith('attendance/')) {
+            if (/^https?:/.test(imgSrc)) {
+                // URL CDN (signed) dipakai apa adanya
+            } else if (!imgSrc.startsWith('data:image/') && !imgSrc.startsWith('storage/') && !imgSrc.startsWith('attendance/')) {
                 imgSrc = '/storage/attendance/' + photoData;
             } else if (imgSrc.startsWith('attendance/')) {
                 imgSrc = '/storage/' + photoData;

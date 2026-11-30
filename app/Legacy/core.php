@@ -358,7 +358,7 @@ function ensureSchema(PDO $pdo): void
             jam_masuk TIME NULL,
             jam_pulang TIME NULL,
             alasan_izin TEXT NULL,
-            jenis_izin ENUM('izin', 'sakit') NULL,
+            jenis_izin ENUM('izin', 'sakit', 'cuti') NULL,
             bukti_izin LONGTEXT NULL,
             bukti_presensi LONGTEXT NULL,
             lokasi_presensi VARCHAR(255) NULL,

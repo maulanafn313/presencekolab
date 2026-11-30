@@ -78,8 +78,8 @@
                                 <i class="fi fi-sr-calendar-clock"></i>
                             </div>
                             <div>
-                                <p class="text-sm font-bold text-gray-800">Presensi yang Terlewat</p>
-                                <p class="text-[10px] text-gray-500">Izin/Sakit hari sebelumnya</p>
+                                <p class="text-sm font-bold text-gray-800">Pengajuan Izin / Sakit / Cuti</p>
+                                <p class="text-[10px] text-gray-500">Dikonfirmasi oleh admin</p>
                             </div>
                         </button>
                         <button onclick="showHelpForm('late_attendance')" class="w-full text-left p-4 bg-white border border-gray-100 rounded-2xl shadow-sm hover:border-blue-500 hover:shadow-md transition-all flex items-center gap-4 group">
@@ -107,26 +107,33 @@
                     <!-- Past Attendance Form -->
                     <div id="form-past_attendance" class="hidden bg-white p-5 rounded-2xl shadow-sm border border-gray-100 flex flex-col gap-4">
                         <h4 class="font-bold text-sm text-gray-800 flex items-center gap-2">
-                            <i class="fi fi-sr-calendar-clock text-blue-600"></i> Request Izin/Sakit
+                            <i class="fi fi-sr-calendar-clock text-blue-600"></i> Pengajuan Izin / Sakit / Cuti
                         </h4>
                         <div class="space-y-3">
                             <div>
-                                <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-1">Tanggal</label>
-                                <input type="date" id="past-date" class="w-full mt-1 p-3 bg-gray-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500">
-                            </div>
-                            <div>
-                                <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-1">Jenis Izin</label>
-                                <select id="past-type" class="w-full mt-1 p-3 bg-gray-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500">
+                                <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-1">Jenis</label>
+                                <select id="past-type" class="w-full mt-1 p-3 bg-gray-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500" onchange="qs('#past-bukti-optional').classList.toggle('hidden', this.value !== 'cuti')">
                                     <option value="izin">Izin</option>
                                     <option value="sakit">Sakit</option>
+                                    <option value="cuti">Cuti</option>
                                 </select>
+                            </div>
+                            <div class="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-1">Dari Tanggal</label>
+                                    <input type="date" id="past-date" class="w-full mt-1 p-3 bg-gray-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-1">Sampai <span class="text-[8px] font-normal text-gray-300">(Opsional)</span></label>
+                                    <input type="date" id="past-date-end" class="w-full mt-1 p-3 bg-gray-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500">
+                                </div>
                             </div>
                             <div>
                                 <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-1">Alasan</label>
                                 <textarea id="past-reason" rows="3" class="w-full mt-1 p-3 bg-gray-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500" placeholder="Tulis alasan lengkap..."></textarea>
                             </div>
                             <div>
-                                <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-1">Bukti (Foto)</label>
+                                <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-1">Bukti (Foto) <span id="past-bukti-optional" class="hidden text-[8px] font-normal text-gray-300">(Opsional untuk cuti)</span></label>
                                 <div class="mt-1 flex items-center gap-2">
                                     <button type="button" onclick="qs('#past-bukti-input').click()" class="flex-1 bg-blue-50 text-blue-600 p-3 rounded-xl border border-dashed border-blue-200 text-xs font-semibold hover:bg-blue-100 transition-all flex items-center justify-center gap-2">
                                         <i class="fi fi-sr-camera"></i> <span id="past-bukti-text">Pilih Foto</span>
@@ -271,6 +278,12 @@
         const helpClose = document.getElementById('close-help-modal');
         const helpOverlay = document.getElementById('help-modal-overlay');
 
+        // Menu sidebar "Izin / Sakit / Cuti": buka Pusat Bantuan langsung di form pengajuan.
+        window.openLeaveRequest = () => {
+            helpBtn?.onclick?.();
+            showHelpForm('past_attendance');
+        };
+
         if (helpClose) helpClose.onclick = () => helpModal.classList.add('hidden');
         if (helpOverlay) helpOverlay.onclick = () => helpModal.classList.add('hidden');
 
@@ -401,10 +414,13 @@
 
             if (type === 'past_attendance') {
                 data.tanggal = qs('#past-date').value;
+                data.tanggal_selesai = qs('#past-date-end').value;
                 data.jenis_izin = qs('#past-type').value;
                 data.alasan_izin = qs('#past-reason').value;
                 data.bukti_izin = qs('#past-bukti-data').value;
-                if (!data.tanggal || !data.alasan_izin || !data.bukti_izin) return showNotif('Lengkapi semua field!', false);
+                if (!data.tanggal || !data.alasan_izin) return showNotif('Lengkapi tanggal dan alasan!', false);
+                if (!data.bukti_izin && data.jenis_izin !== 'cuti') return showNotif('Bukti wajib diupload untuk izin/sakit!', false);
+                if (data.tanggal_selesai && data.tanggal_selesai < data.tanggal) return showNotif('Tanggal selesai tidak boleh sebelum tanggal mulai!', false);
             } else if (type === 'late_attendance') {
                 data.tanggal = qs('#late-date').value;
                 data.jam_masuk = qs('#late-jam-masuk').value;
@@ -520,6 +536,7 @@
                     if (r.request_type === 'past_attendance') {
                         if (r.jenis_izin === 'izin') typeLabel = '<i class="fi fi-sr-calendar-clock text-blue-500"></i> Request Izin';
                         else if (r.jenis_izin === 'sakit') typeLabel = '<i class="fi fi-sr-hospital text-rose-500"></i> Request Sakit';
+                        else if (r.jenis_izin === 'cuti') typeLabel = '<i class="fi fi-sr-umbrella-beach text-emerald-500"></i> Request Cuti';
                         else typeLabel = '<i class="fi fi-sr-calendar-clock text-blue-500"></i> Lupa Presensi';
                     }
                     else if (r.request_type === 'bug_report') typeLabel = '<i class="fi fi-sr-bug text-red-500"></i> Laporan Bug';
@@ -532,7 +549,7 @@
                         else if (r.attendance_type === 'overtime') typeLabel = '<i class="fi fi-sr-time-add text-indigo-500"></i> Presensi Overtime';
                         else typeLabel = '<i class="fi fi-sr-time-past text-yellow-500"></i> Presensi Manual';
                     }
-                    const dateStr = r.tanggal ? `<span class="text-gray-400">📅 ${r.tanggal}</span>` :
+                    const dateStr = r.tanggal ? `<span class="text-gray-400">📅 ${r.tanggal}${r.tanggal_selesai && r.tanggal_selesai !== r.tanggal ? ' s/d ' + r.tanggal_selesai : ''}</span>` :
                                    (r.created_at ? `<span class="text-gray-400">📅 ${r.created_at.slice(0,10)}</span>` : '');
                     let summary = '';
                     if (r.request_type === 'past_attendance') summary = (r.jenis_izin || '') + (r.alasan_izin ? ': ' + r.alasan_izin.slice(0,60) : '');

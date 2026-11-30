@@ -40,7 +40,7 @@ document.addEventListener('click', (e) => {
         }
     }
 });
-const pages = { rekap: qs('#page-rekap'), 'laporan-bulanan': qs('#page-laporan-bulanan'), members: qs('#page-members'), startups: qs('#page-startups'), laporan: qs('#page-laporan'), calendar: qs('#page-calendar'), 'review-laporan': qs('#page-review-laporan'), insight: qs('#page-insight'), activity: qs('#page-activity'), 'admin-monthly': qs('#page-admin-monthly'), dashboard: qs('#page-dashboard'), settings: qs('#page-settings'), 'help-requests': qs('#tab-help-requests'), 'qa-panel': qs('#page-qa-panel') };
+const pages = { rekap: qs('#page-rekap'), 'laporan-bulanan': qs('#page-laporan-bulanan'), profil: qs('#page-profil'), members: qs('#page-members'), startups: qs('#page-startups'), laporan: qs('#page-laporan'), calendar: qs('#page-calendar'), 'review-laporan': qs('#page-review-laporan'), insight: qs('#page-insight'), activity: qs('#page-activity'), 'admin-monthly': qs('#page-admin-monthly'), dashboard: qs('#page-dashboard'), settings: qs('#page-settings'), 'help-requests': qs('#tab-help-requests'), 'qa-panel': qs('#page-qa-panel') };
 qsa('.tab-link').forEach(btn=>{
     btn.addEventListener('click', ()=> {
         showPage(btn.dataset.tab);
@@ -151,7 +151,8 @@ function showPage(name, pushState = true){
         }
     }
     
-    if(name==='members') renderMembers(); 
+    if(name!=='profil') window.stopProfilCamera?.();
+    if(name==='members') renderMembers();
     if(name==='startups') window.renderStartupPage();
     if(name==='insight') window.renderPeriodInsight();
     if(name==='activity') window.renderActivityPage();
@@ -1824,7 +1825,7 @@ async function renderLaporan(){
 
             if (fotoData && typeof fotoData === 'string' && fotoData.length > 10) {
                 let imgSrc;
-                if (fotoData.startsWith('data:image/')) {
+                if (fotoData.startsWith('data:image/') || /^https?:/.test(fotoData)) {
                     imgSrc = fotoData;
                 } else if (fotoData.startsWith('public/')) {
                     imgSrc = '/' + fotoData.substring(7);

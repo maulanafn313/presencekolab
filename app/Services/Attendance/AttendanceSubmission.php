@@ -24,21 +24,27 @@ class AttendanceSubmission
         if ($validator->fails()) {
             return response()->json(['ok' => false, 'message' => 'Data presensi tidak valid.', 'errors' => $validator->errors()], 422);
         }
-        if (empty($actor['id'])) {
+        // Kiosk (tanpa login): pegawai dikenali dari wajah di browser, lalu bertindak atas namanya sendiri.
+        // Bukti wajah server-side butuh sesi, jadi kiosk tidak didukung saat require_face_proof aktif.
+        $kiosk = empty($actor['id']);
+        if ($kiosk && config('attendance.require_face_proof')) {
             return response()->json(['ok' => false, 'message' => 'Silakan login terlebih dahulu.'], 401);
         }
-        if (($actor['role'] ?? '') !== 'admin' && (string) ($actor['nim'] ?? '') !== $input['nim']) {
+        if (! $kiosk && ($actor['role'] ?? '') !== 'admin' && (string) ($actor['nim'] ?? '') !== $input['nim']) {
             return response()->json(['ok' => false, 'message' => 'Akses tidak diizinkan.'], 403);
         }
 
         require_once app_path('Legacy/core.php');
         $submissionTime = $this->clock->now();
         try {
-            return DB::transaction(function () use ($input, $actor, $submissionTime) {
+            return DB::transaction(function () use ($input, $actor, $submissionTime, $kiosk) {
                 // Lock the stable parent row, including when no attendance exists yet.
                 $target = DB::table('users')->where('nim', $input['nim'])->lockForUpdate()->first();
-                if (! $target) {
+                if (! $target || ($kiosk && $target->role !== 'pegawai')) {
                     return response()->json(['ok' => false, 'message' => 'NIM tidak ditemukan'], 404);
+                }
+                if ($kiosk) {
+                    $actor = ['id' => $target->id, 'role' => 'pegawai', 'nim' => $target->nim];
                 }
                 $key = $input['request_id'] ?? null;
                 $hashInput = $input;

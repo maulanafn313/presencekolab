@@ -677,7 +677,7 @@ qs('#work-schedule-save') && qs('#work-schedule-save').addEventListener('click',
                 <div class="grid grid-cols-2 gap-4">
                     <div>
                         <p class="text-xs text-gray-400 mb-1">Tanggal Absen</p>
-                        <p class="text-sm font-bold text-gray-800">${formatDate(item.tanggal)}</p>
+                        <p class="text-sm font-bold text-gray-800">${formatDate(item.tanggal)}${item.tanggal_selesai && item.tanggal_selesai !== item.tanggal ? ' s/d ' + formatDate(item.tanggal_selesai) : ''}</p>
                     </div>
                     <div>
                         <p class="text-xs text-gray-400 mb-1">Jenis Izin</p>
@@ -690,7 +690,7 @@ qs('#work-schedule-save') && qs('#work-schedule-save').addEventListener('click',
                 </div>
                 ${item.bukti_izin ? (() => {
                     const bi = item.bukti_izin;
-                    const biSrc = bi.startsWith('data:') ? bi : (bi.startsWith('/') ? bi : '/' + bi);
+                    const biSrc = /^(data:|https?:|\/)/.test(bi) ? bi : '/' + bi;
                     return `
                     <div>
                         <p class="text-xs text-gray-400 mb-2">Bukti Pendukung</p>
@@ -746,7 +746,7 @@ qs('#work-schedule-save') && qs('#work-schedule-save').addEventListener('click',
                 </div>
                 ${item.bukti_presensi ? (() => {
                     const bp = item.bukti_presensi;
-                    const bpSrc = bp.startsWith('data:') ? bp : (bp.startsWith('/') ? bp : '/' + bp);
+                    const bpSrc = /^(data:|https?:|\/)/.test(bp) ? bp : '/' + bp;
                     return `
                     <div>
                         <p class="text-xs text-gray-400 mb-2">Bukti Wajah</p>
@@ -797,7 +797,7 @@ qs('#work-schedule-save') && qs('#work-schedule-save').addEventListener('click',
                 </div>
                 ${item.bukti_presensi ? (() => {
                     const bp = item.bukti_presensi;
-                    const bpSrc = bp.startsWith('data:') ? bp : (bp.startsWith('/') ? bp : '/' + bp);
+                    const bpSrc = /^(data:|https?:|\/)/.test(bp) ? bp : '/' + bp;
                     return `
                     <div class="mt-4">
                         <p class="text-xs text-gray-400 mb-2">Bukti Wajah</p>
@@ -984,6 +984,7 @@ function getRequestTypeLabel(type, item) {
     if (type === 'past_attendance') {
         if (item && item.jenis_izin === 'izin') return 'Request Izin';
         if (item && item.jenis_izin === 'sakit') return 'Request Sakit';
+        if (item && item.jenis_izin === 'cuti') return 'Request Cuti';
         return 'Absen/Izin Kemarin';
     }
     const labels = {
