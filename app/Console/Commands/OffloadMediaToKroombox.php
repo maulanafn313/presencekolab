@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Services\KroomboxMedia;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
 
@@ -67,7 +68,7 @@ class OffloadMediaToKroombox extends Command
                         $dataUrl = $file ? 'data:'.(mime_content_type($file) ?: 'image/jpeg').';base64,'.base64_encode(file_get_contents($file)) : $row->$col;
                         $ref = $media->upload($dataUrl, "$table-{$row->id}-$col.".$this->ext($dataUrl));
                         $uploaded[] = [$row->id, $row->$col, $ref, $file];
-                        usleep(150_000); // ~400 request/menit, di bawah kuota 600 RPM
+                        $this->throttle();
                     } catch (Throwable $e) {
                         $failed++;
                         $this->warn("Gagal upload $table#{$row->id}.$col: ".$e->getMessage());
@@ -88,7 +89,12 @@ class OffloadMediaToKroombox extends Command
                                 // Satu file bisa dirujuk beberapa tabel (mis. bukti izin disalin saat request disetujui);
                                 // ganti semua rujukan dulu, baru hapus file lokal yang bisa dibuka publik.
                                 $this->replaceEverywhere($old, $ref);
-                                @unlink($file);
+                                if (! @unlink($file)) {
+                                    // DB sudah merujuk kb:, file ini tidak akan dicoba lagi: harus dihapus manual.
+                                    $msg = "Gagal hapus file lokal $file: ".(error_get_last()['message'] ?? 'unknown');
+                                    $this->warn($msg);
+                                    Log::warning('[kroombox] '.$msg);
+                                }
                             } else {
                                 // Ganti hanya jika foto belum diubah orang lain sejak dibaca.
                                 DB::table($table)->where('id', $id)->whereRaw("MD5($col) = ?", [md5($old)])->update([$col => $ref]);
@@ -100,7 +106,7 @@ class OffloadMediaToKroombox extends Command
                             continue;
                         }
                         unset($uploaded[$i]);
-                        usleep(150_000);
+                        $this->throttle();
                     }
                     if ($uploaded) {
                         sleep(3);
@@ -153,6 +159,12 @@ class OffloadMediaToKroombox extends Command
         }
 
         return $failed;
+    }
+
+    /** Jeda antar request ke CDN (KROOMBOX_DELAY_MS) agar di bawah kuota RPM. */
+    private function throttle(): void
+    {
+        usleep(max(0, (int) config('services.kroombox.delay_ms')) * 1000);
     }
 
     private function replaceEverywhere(string $old, string $new): void

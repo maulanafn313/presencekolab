@@ -10,7 +10,7 @@ Schedule::job(new CreateDatabaseBackup)->dailyAt('02:00')
     ->when(fn () => config('backup.auto_enabled'));
 
 // Foto presensi baru disimpan base64 dulu (presensi tidak bergantung CDN), lalu dipindah ke Kroombox.
-Schedule::command('media:offload-kroombox --limit=200')->everyFiveMinutes()
+Schedule::command('media:offload-kroombox --limit=50')->everyFiveMinutes()
     ->withoutOverlapping()->when(fn () => config('services.kroombox.enabled'));
 
 Artisan::command('inspire', function () {

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -31,12 +32,12 @@ final class KroomboxMedia
     }
 
     /** Upload data URL base64, kembalikan referensi "kb:<id>". */
-    public function upload(string $dataUrl, string $fileName): string
+    public function upload(string $dataUrl, string $fileName, bool $fast = false): string
     {
         if (! preg_match('#^data:(image/[a-z0-9.+-]+);base64,(.+)$#is', $dataUrl, $m)) {
             throw new RuntimeException('Bukan data URL gambar.');
         }
-        $res = $this->client()->post('/api/bridge/upload', [
+        $res = $this->client($fast)->post('/api/bridge/upload', [
             'fileContent' => $m[2],
             'fileName' => $fileName,
             'mimeType' => strtolower($m[1]),
@@ -61,7 +62,8 @@ final class KroomboxMedia
             return null;
         }
         try {
-            $ref = $this->upload($dataUrl, $name);
+            // Dipanggil saat absen: gagal cepat, fallback lokal + scheduler yang menyelesaikan.
+            $ref = $this->upload($dataUrl, $name, fast: true);
             Storage::put(self::PENDING_DIR.'/'.substr($ref, strlen(self::PREFIX)), base64_decode(explode(',', $dataUrl, 2)[1]));
 
             return $ref;
@@ -104,18 +106,25 @@ final class KroomboxMedia
         }
     }
 
-    private function client(): PendingRequest
+    /** $fast: timeout pendek tanpa retry, untuk request yang ditunggu pengguna dan punya fallback. */
+    private function client(bool $fast = false): PendingRequest
     {
         $key = config('services.kroombox.key');
         if (! $key) {
             throw new RuntimeException('KROOMBOX_API_KEY belum diatur.');
         }
 
-        return Http::baseUrl(config('services.kroombox.url'))
+        $http = Http::baseUrl(config('services.kroombox.url'))
             ->withHeaders(['x-api-key' => $key])
-            ->acceptJson()->asJson()->timeout(30)
-            // 429 (kuota RPM) & 5xx dicoba ulang; error lain langsung gagal.
-            ->retry(3, 2000, fn ($e) => method_exists($e, 'response') && $e->response
-                && ($e->response->status() === 429 || $e->response->serverError()), throw: false);
+            ->acceptJson()->asJson();
+        if ($fast) {
+            return $http->connectTimeout(3)->timeout(5);
+        }
+
+        return $http->timeout(30)
+            // 429 (kuota RPM) & 5xx dicoba ulang; error lain langsung gagal. Retry-After (maks 60 dtk) dihormati.
+            ->retry(3, fn (int $attempt, $e) => 1000 * max($attempt * 2, min(60, (int) (($e->response ?? null)?->header('Retry-After') ?: 0))),
+                fn ($e) => $e instanceof RequestException
+                    && ($e->response->status() === 429 || $e->response->serverError()), throw: false);
     }
 }

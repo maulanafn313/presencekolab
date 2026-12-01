@@ -45,6 +45,8 @@ return [
         'key' => env('KROOMBOX_API_KEY'),
         'project' => env('KROOMBOX_PROJECT_ID'),
         'enabled' => (bool) env('KROOMBOX_OFFLOAD_ENABLED', false),
+        // Jeda antar request media:offload-kroombox. 1000 ms = 60 RPM; kuota nyata < 600 RPM (sering 429).
+        'delay_ms' => (int) env('KROOMBOX_DELAY_MS', 1000),
     ],
 
     'slack' => [
