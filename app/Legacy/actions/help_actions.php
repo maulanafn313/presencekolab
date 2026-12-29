@@ -208,193 +208,21 @@ if ($action === 'admin_handle_help_request' && $_SERVER['REQUEST_METHOD'] === 'P
         jsonResponse(['ok' => false, 'message' => 'Status tidak valid'], 400);
     }
 
-    $pdo->beginTransaction();
     try {
-        $stmt = $pdo->prepare('SELECT * FROM admin_help_requests WHERE id = :id FOR UPDATE');
-        $stmt->execute([':id' => $id]);
-        $req = $stmt->fetch();
-
-        if (! $req) {
-            throw new Exception('Request tidak ditemukan');
-        }
-
-        // Allow admin to re-process (change status) even if already processed
-        // Only skip attendance side-effects if already approved (to avoid duplicates)
-        $wasAlreadyProcessed = ($req['status'] !== 'pending');
-        $skipAttendanceSideEffects = $wasAlreadyProcessed && ($req['status'] === 'approved' || $req['status'] === 'solved');
-
-        if (($status === 'approved' || $status === 'solved') && $req['request_type'] !== 'bug_report' && ! $skipAttendanceSideEffects) {
-            if ($req['request_type'] === 'past_attendance') {
-                // Insert into attendance_notes, satu baris per tanggal.
-                // attendance_notes.type hanya izin/sakit, jadi cuti dicatat sebagai izin berketerangan "Cuti: ...".
-                $ins = $pdo->prepare('INSERT INTO attendance_notes (user_id, date, type, keterangan, bukti) VALUES (:u, :d, :t, :k, :b) ON DUPLICATE KEY UPDATE type=VALUES(type), keterangan=VALUES(keterangan), bukti=VALUES(bukti)');
-                $isCuti = $req['jenis_izin'] === 'cuti';
-                $start = new DateTime($req['tanggal']);
-                $end = new DateTime(($req['tanggal_selesai'] ?? null) ?: $req['tanggal']);
-                for ($d = clone $start; $d <= $end; $d->modify('+1 day')) {
-                    if ($start != $end && (int) $d->format('N') >= 6) {
-                        continue; // rentang: Sabtu/Minggu bukan hari kerja
-                    }
-                    $ins->execute([
-                        ':u' => $req['user_id'],
-                        ':d' => $d->format('Y-m-d'),
-                        ':t' => $isCuti ? 'izin' : $req['jenis_izin'],
-                        ':k' => $isCuti ? 'Cuti: '.$req['alasan_izin'] : $req['alasan_izin'],
-                        ':b' => $req['bukti_izin'],
-                    ]);
-                }
-            } elseif ($req['request_type'] === 'diff_location_checkout') {
-                // Admin approves checkout with different location
-                // Find today's attendance record for this user
-                $check = $pdo->prepare('SELECT id FROM attendance WHERE user_id = :uid AND DATE(jam_masuk_iso) = :date AND jam_pulang IS NULL LIMIT 1');
-                $check->execute([':uid' => $req['user_id'], ':date' => $req['tanggal']]);
-                $existing = $check->fetch();
-
-                if ($existing) {
-                    // Strip 'diff_location|' prefix to get the clean reason
-                    $rawReason = $req['attendance_reason'] ?? '';
-                    $cleanReason = strpos($rawReason, 'diff_location|') === 0
-                        ? substr($rawReason, strlen('diff_location|'))
-                        : $rawReason;
-
-                    $jpISO = $req['tanggal'].' '.$req['jam_pulang'];
-                    $upd = $pdo->prepare('UPDATE attendance SET
-                            jam_pulang       = :jp,
-                            jam_pulang_iso   = :jpi,
-                            ekspresi_pulang  = :exp,
-                            foto_pulang      = :foto,
-                            lokasi_pulang    = :lokasi,
-                            lat_pulang       = :lat,
-                            lng_pulang       = :lng,
-                            alasan_lokasi_berbeda = :alasan
-                            WHERE id = :id');
-                    $upd->execute([
-                        ':jp' => substr($req['jam_pulang'], 0, 5),
-                        ':jpi' => $jpISO,
-                        ':exp' => $req['ekspresi_pulang'] ?? null,
-                        ':foto' => $req['bukti_presensi'],
-                        ':lokasi' => $req['lokasi_presensi'],
-                        ':lat' => $req['lat_pulang'] ?? null,
-                        ':lng' => $req['lng_pulang'] ?? null,
-                        ':alasan' => $cleanReason,
-                        ':id' => $existing['id'],
-                    ]);
-                    clearKpiCache($pdo, $req['user_id'], $req['tanggal']);
-                    triggerDatabaseBackup();
-                }
-            } elseif ($req['request_type'] === 'late_attendance') {
-                // Determine ket and reason based on request
-                $ket = $req['attendance_type'] ?? 'wfo';
-                $rawReason = $req['attendance_reason'] ?? null;
-
-                // Strip 'pulang_lebih_awal|' prefix if present (used for label differentiation)
-                $isPulangLebihAwal = $rawReason && strpos($rawReason, 'pulang_lebih_awal|') === 0;
-                $reason = $isPulangLebihAwal ? substr($rawReason, strlen('pulang_lebih_awal|')) : $rawReason;
-
-                $alasanWfa = ($ket === 'wfa') ? $reason : null;
-                $alasanOvertime = ($ket === 'overtime') ? $reason : null;
-                $alasanPulang = ($ket !== 'wfa' && $ket !== 'overtime') ? $reason : null;
-
-                $check = $pdo->prepare('SELECT id FROM attendance WHERE user_id = :uid AND DATE(jam_masuk_iso) = :date LIMIT 1');
-                $check->execute([':uid' => $req['user_id'], ':date' => $req['tanggal']]);
-                $existing = $check->fetch();
-
-                $jmi = $req['tanggal'].' '.$req['jam_masuk'];
-                $jpi = $req['jam_pulang'] ? ($req['tanggal'].' '.$req['jam_pulang']) : null;
-
-                // Calculate status
-                $calculatedStatus = 'ontime';
-                if ($ket !== 'overtime') {
-                    $maxOntimeSetting = getSetting($pdo, 'max_ontime_hour', '08:00');
-                    if (strpos($maxOntimeSetting, ':') === false) {
-                        $maxOntimeSetting = sprintf('%02d:00', (int) $maxOntimeSetting);
-                    }
-                    $maxOntimeSetting = \App\Services\Attendance\WorkHours::latestOnTime($req['tanggal'], $maxOntimeSetting);
-                    if (strlen($req['jam_masuk']) >= 5) {
-                        $jmTime = substr($req['jam_masuk'], 0, 5); // Assumes HH:MM format
-                        if ($jmTime > $maxOntimeSetting) {
-                            $calculatedStatus = 'terlambat';
-                        }
-                    }
-                }
-
-                if ($existing) {
-                    if ($req['jam_pulang']) {
-                        // Pulang Lebih Awal approval - only update exit details and reasons
-                        $upd = $pdo->prepare('UPDATE attendance SET 
-                                jam_pulang = :jp, 
-                                jam_pulang_iso = :jpi, 
-                                foto_pulang = :sp, 
-                                lokasi_pulang = :lp, 
-                                alasan_pulang_awal = :ap 
-                                WHERE id = :id');
-                        $upd->execute([
-                            ':jp' => substr($req['jam_pulang'], 0, 5),
-                            ':jpi' => $jpi,
-                            ':sp' => $req['bukti_presensi'],
-                            ':lp' => $req['lokasi_presensi'],
-                            ':ap' => $reason,
-                            ':id' => $existing['id'],
-                        ]);
-                    } else {
-                        // Check-in update or general adjustment
-                        $upd = $pdo->prepare('UPDATE attendance SET 
-                                ket = :ket, 
-                                alasan_wfa = :aw, 
-                                alasan_overtime = :ao 
-                                WHERE id = :id');
-                        $upd->execute([
-                            ':ket' => $ket,
-                            ':aw' => $alasanWfa,
-                            ':ao' => $alasanOvertime,
-                            ':id' => $existing['id'],
-                        ]);
-                    }
-                } else {
-                    // Insert new record (e.g. WFA, Overtime, Lupa Presensi)
-                    $ins = $pdo->prepare('INSERT INTO attendance (user_id, jam_masuk, jam_masuk_iso, foto_masuk, lokasi_masuk, jam_pulang, jam_pulang_iso, foto_pulang, lokasi_pulang, ket, alasan_wfa, alasan_overtime, alasan_pulang_awal, status) 
-                            VALUES (:uid, :jm, :jmi, :sm, :lm, :jp, :jpi, :sp, :lp, :ket, :aw, :ao, :ap, :status)');
-                    $ins->execute([
-                        ':uid' => $req['user_id'],
-                        ':jm' => substr($req['jam_masuk'], 0, 5),
-                        ':jmi' => $jmi,
-                        ':sm' => $req['bukti_presensi'],
-                        ':lm' => $req['lokasi_presensi'],
-                        ':jp' => $req['jam_pulang'] ? substr($req['jam_pulang'], 0, 5) : null,
-                        ':jpi' => $jpi,
-                        ':sp' => $req['jam_pulang'] ? $req['bukti_presensi'] : null,
-                        ':lp' => $req['jam_pulang'] ? $req['lokasi_presensi'] : null,
-                        ':ket' => $ket,
-                        ':aw' => $alasanWfa,
-                        ':ao' => $alasanOvertime,
-                        ':ap' => $alasanPulang,
-                        ':status' => $calculatedStatus,
-                    ]);
-                }
-            }
-        }
-
-        $upd = $pdo->prepare('UPDATE admin_help_requests SET status = :s, admin_note = :n WHERE id = :id');
-        $upd->execute([':s' => $status, ':n' => $note, ':id' => $id]);
-
-        $pdo->commit();
-
-        if ($status === 'approved' || $status === 'solved') {
-            clearKpiCache($pdo, $req['user_id'], $req['tanggal']);
-        }
-        $msg = 'Request berhasil ';
-        if ($status === 'solved') {
-            $msg .= 'diselesaikan';
-        } elseif ($status === 'approved') {
-            $msg .= 'disetujui';
-        } else {
-            $msg .= 'ditolak';
-        }
-        jsonResponse(['ok' => true, 'message' => $msg]);
+        $req = app(\App\Services\Attendance\HelpRequestDecision::class)->decide($id, $status, $note);
     } catch (Exception $e) {
-        $pdo->rollBack();
+        report($e);
         jsonResponse(['ok' => false, 'message' => 'Gagal memproses: '.$e->getMessage()], 500);
     }
+    if (! $req) {
+        jsonResponse(['ok' => false, 'message' => 'Request tidak ditemukan'], 404);
+    }
+
+    $msg = 'Request berhasil '.['approved' => 'disetujui', 'solved' => 'diselesaikan', 'disapproved' => 'ditolak'][$status];
+    if ($status !== 'disapproved' && $req->request_type === 'late_attendance') {
+        $msg .= '. Presensi '.strtoupper($req->attendance_type ?? 'wfo').' tanggal '.date('d-m-Y', strtotime($req->tanggal)).' tercatat';
+    }
+    jsonResponse(['ok' => true, 'message' => $msg]);
 }
 
 // Admin: Manage Manual Holidays

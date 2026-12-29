@@ -232,6 +232,67 @@ class RoadmapIntegrationTest extends TestCase
         $this->assertSame(2, DB::table('admin_help_requests')->count());
     }
 
+    private function approve(int $id): void
+    {
+        $_SESSION['user'] = ['id' => 99, 'role' => 'admin', 'nim' => 'ADMIN'];
+        $response = app(\App\Services\LegacyPageRenderer::class)->render(Request::create('/?ajax=admin_handle_help_request', 'POST', ['id' => $id, 'status' => 'approved']));
+        $this->assertTrue($response->getData(true)['ok'], $response->getContent());
+    }
+
+    private function calendarState(string $day): string
+    {
+        $calendar = \App\Services\AttendanceCalendar::build(DB::connection()->getPdo(), substr($day, 0, 7), '2026-09-30');
+
+        return ((array) $calendar['students'][0]['cells'])[$day]['state'];
+    }
+
+    public function test_approved_wfa_is_stored_and_shown_as_wfa_even_when_a_sick_note_exists(): void
+    {
+        DB::table('users')->update(['created_at' => '2026-09-01 00:00:00']);
+        DB::table('attendance_notes')->insert(['user_id' => 1, 'date' => '2026-09-14', 'type' => 'sakit', 'keterangan' => 'Demam']);
+        $this->assertTrue($this->submit(['lat' => '-6.2', 'lng' => '106.8', 'wfa_reason' => 'Tugas luar'])['ok']);
+        $this->assertSame('sakit', $this->calendarState('2026-09-14'));
+        $this->approve(DB::table('admin_help_requests')->value('id'));
+        $row = DB::table('attendance')->first();
+        $this->assertSame(['wfa', 'Tugas luar', 'Demam'], [$row->ket, $row->alasan_wfa, $row->alasan_izin_sakit]);
+        $this->assertSame(0, DB::table('attendance_notes')->count());
+        $this->assertSame('wfa', $this->calendarState('2026-09-14'));
+    }
+
+    public function test_approved_wfa_with_checkout_updates_existing_wfo_row_but_early_leave_keeps_it(): void
+    {
+        $this->assertTrue($this->submit()['ok']);
+        $request = ['user_id' => 1, 'request_type' => 'late_attendance', 'tanggal' => '2026-09-14', 'jam_masuk' => '07:30:00', 'jam_pulang' => '15:00:00', 'status' => 'pending'];
+        $this->approve(DB::table('admin_help_requests')->insertGetId($request + ['attendance_type' => 'wfo', 'attendance_reason' => 'pulang_lebih_awal|Keluarga']));
+        $this->assertSame(['wfo', 'Keluarga'], [DB::table('attendance')->value('ket'), DB::table('attendance')->value('alasan_pulang_awal')]);
+        $this->approve(DB::table('admin_help_requests')->insertGetId($request + ['attendance_type' => 'wfa', 'attendance_reason' => 'Dari rumah']));
+        $this->assertSame(1, DB::table('attendance')->count());
+        $this->assertSame(['wfa', '15:00'], [DB::table('attendance')->value('ket'), DB::table('attendance')->value('jam_pulang')]);
+        // Lupa jam pulang (WFO) tidak menghapus status WFA.
+        $this->approve(DB::table('admin_help_requests')->insertGetId($request + ['attendance_type' => 'wfo', 'attendance_reason' => null]));
+        $this->assertSame('wfa', DB::table('attendance')->value('ket'));
+    }
+
+    public function test_api_status_approval_records_attendance_and_plain_update_cannot_approve(): void
+    {
+        $id = DB::table('admin_help_requests')->insertGetId(['user_id' => 1, 'request_type' => 'late_attendance', 'attendance_type' => 'wfa', 'attendance_reason' => 'Dari rumah', 'tanggal' => '2026-09-14', 'jam_masuk' => '07:30:00', 'status' => 'pending']);
+        $request = Request::create('/', 'PUT', ['status' => 'approved']);
+        $request->setUserResolver(fn () => User::findOrFail(1));
+        app(\App\Http\Controllers\Api\HelpController::class)->update($request, $id);
+        $this->assertSame('pending', DB::table('admin_help_requests')->value('status'));
+        $request->setUserResolver(fn () => new User(['role' => 'admin']));
+        $response = app(\App\Http\Controllers\Api\HelpController::class)->updateStatus($request, $id);
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $this->assertSame('wfa', DB::table('attendance')->value('ket'));
+    }
+
+    public function test_approved_leave_range_writes_one_note_per_working_day(): void
+    {
+        $this->approve(DB::table('admin_help_requests')->insertGetId(['user_id' => 1, 'request_type' => 'past_attendance', 'jenis_izin' => 'cuti', 'alasan_izin' => 'Acara', 'tanggal' => '2026-09-18', 'tanggal_selesai' => '2026-09-21', 'status' => 'pending']));
+        $this->assertSame(['2026-09-18', '2026-09-21'], DB::table('attendance_notes')->orderBy('date')->pluck('date')->all());
+        $this->assertSame('Cuti: Acara', DB::table('attendance_notes')->value('keterangan'));
+    }
+
     public function test_normal_checkout_and_api_adapter_share_business_decisions(): void
     {
         $user = User::findOrFail(1);

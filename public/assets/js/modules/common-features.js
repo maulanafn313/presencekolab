@@ -656,15 +656,16 @@ qs('#work-schedule-save') && qs('#work-schedule-save').addEventListener('click',
             return;
         }
 
-        const actionLabel = action === 'approved' ? 'disetujui' : action === 'solved' ? 'diselesaikan' : 'ditolak';
-
         try {
             const res = await api('?ajax=admin_handle_help_request', { id, status: action, note });
             if (res.ok) {
-                showNotif(`✅ Permintaan berhasil ${actionLabel}.`);
+                showNotif(`✅ ${res.message}.`);
                 qs('#request-detail-modal').classList.add('hidden');
                 loadAllHelpRequests();
                 loadAdminNotifications();
+                // Tabel/kalender yang sedang terbuka ikut menampilkan presensi yang baru di-ACC.
+                if (qs('#page-calendar')?.classList.contains('hidden') === false) window.renderAttendanceCalendar();
+                if (qs('#page-laporan')?.classList.contains('hidden') === false) renderLaporan();
             } else {
                 showNotif(res.message || 'Gagal memproses permintaan', false);
             }

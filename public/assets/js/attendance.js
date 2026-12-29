@@ -202,6 +202,34 @@ function secondBestDistance(descriptor, bestLabel) {
     return min;
 }
 
+// One frame is noisy (light, blur, pose), so matching uses the mean of recent frames.
+const DESCRIPTOR_WINDOW = 5;
+// Measured on registered photos: same person stays below 0.44, others are mostly above.
+const NEW_PERSON_DISTANCE = 0.45;
+let descriptorWindow = [];
+
+function averageDescriptors(list) {
+    return list[0].map((_, i) => list.reduce((sum, d) => sum + d[i], 0) / list.length);
+}
+
+function smoothDescriptor(descriptor) {
+    if (descriptorWindow.length && faceapi.euclideanDistance(descriptor, averageDescriptors(descriptorWindow)) > NEW_PERSON_DISTANCE) {
+        descriptorWindow = []; // someone else stepped in: never blend two people
+        livenessState.consecutiveRecognitionFrames = 0;
+    }
+    descriptorWindow = [...descriptorWindow, descriptor].slice(-DESCRIPTOR_WINDOW);
+    return averageDescriptors(descriptorWindow);
+}
+
+// Small or turned faces give unreliable descriptors. Nose-to-eye-corner ratio is ~1 when frontal.
+function isUsableFace(detection) {
+    const p = detection.landmarks.positions;
+    const left = p[30].x - p[36].x;
+    const right = p[45].x - p[30].x;
+    return detection.detection.box.width >= detectionConfig.minFaceSize
+        && Math.min(left, right) / Math.max(left, right) >= 0.4;
+}
+
 // Detector input size for the recognition pass. 160 gave coarse boxes/landmarks,
 // so the aligned face crop (and its descriptor) was noisy -> wrong matches.
 function getRecognitionInputSize() {
@@ -621,14 +649,14 @@ async function startVideo() {
             e.name = 'InsecureContextError';
             throw e;
         }
-        const perfLevel = detectDevicePerformance();
-        // Use low resolution on low-end devices for faster camera start
+        // Same resolution on every device: detector cost depends on inputSize, not on the camera,
+        // and 320x240 left too few face pixels for a reliable match.
         const constraints = {
             audio: false,
             video: {
                 facingMode: 'user',
-                width:  { ideal: perfLevel === 'low' ? 320 : 640 },
-                height: { ideal: perfLevel === 'low' ? 240 : 480 }
+                width:  { ideal: 640 },
+                height: { ideal: 480 }
             }
         };
 
@@ -778,10 +806,18 @@ function startVideoInterval() {
                 let detection;
                 if (runFullRecognition) {
                     // Full pass: detector + landmarks + descriptor (slower, for recognition)
-                    detection = await faceapi.detectSingleFace(
-                        video,
-                        new faceapi.TinyFaceDetectorOptions({ inputSize: recognitionInputSize, scoreThreshold: 0.4 })
-                    ).withFaceLandmarks().withFaceDescriptor();
+                    // Large input sizes miss faces close to the camera; 224 still finds them.
+                    for (const inputSize of new Set([recognitionInputSize, 224])) {
+                        detection = await faceapi.detectSingleFace(
+                            video,
+                            new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: 0.4 })
+                        ).withFaceLandmarks().withFaceDescriptor();
+                        if (detection) break;
+                    }
+                    if (!detection) {
+                        descriptorWindow = [];
+                        livenessState.consecutiveRecognitionFrames = 0;
+                    }
                 } else {
                     // Lightweight pass: detector + landmarks ONLY (for liveness + drawing)
                     const lightDetection = await faceapi.detectSingleFace(
@@ -862,13 +898,17 @@ function startVideoInterval() {
                     // === END LIVENESS ===
 
                     // RECOGNITION — only runs when we have a descriptor
-                    if (faceMatcher && !isDetectionPaused && detection.descriptor) {
-                        const bestMatch = faceMatcher.findBestMatch(detection.descriptor);
+                    if (faceMatcher && !isDetectionPaused && detection.descriptor && !isUsableFace(detection)) {
+                        lastRecognitionLabel = 'Dekatkan wajah & hadap lurus ke kamera';
+                        lastRecognitionColor = '#f97316';
+                    } else if (faceMatcher && !isDetectionPaused && detection.descriptor) {
+                        const descriptor = smoothDescriptor(detection.descriptor);
+                        const bestMatch = faceMatcher.findBestMatch(descriptor);
                         const confidencePercent = Math.round((1 - bestMatch.distance) * 100);
                         const minConf = detectionConfig.minConfidencePercent || 65;
                         const isKnown = bestMatch.label !== 'unknown';
                         const ambiguous = isKnown &&
-                            secondBestDistance(detection.descriptor, bestMatch.label) - bestMatch.distance < MIN_MATCH_MARGIN;
+                            secondBestDistance(descriptor, bestMatch.label) - bestMatch.distance < MIN_MATCH_MARGIN;
 
                         if (isKnown && confidencePercent >= minConf && !ambiguous) {
                             const matchedMember = members.find(m =>
@@ -1006,6 +1046,7 @@ function resetLiveness() {
     livenessState.consecutiveRecognitionFrames = 0;
     livenessState.lastMatchLabel = null;
     livenessState.nullFramesDuringBlink = 0;
+    descriptorWindow = [];
 }
 
 function assessFaceQuality(face) {
@@ -1232,6 +1273,7 @@ async function submitFinalAttendance(data) {
 }
 
 function resumeDetection() {
+    resetLiveness(); // next person must not inherit the previous person's confirmed frames
     isDetectionPaused = false;
     isPresensiSuccess = false;
     currentRecognitionData = null;
