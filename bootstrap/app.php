@@ -3,6 +3,7 @@
 use App\Http\Middleware\LegacyAuthMiddleware;
 use App\Http\Middleware\ProtectSensitiveLegacyWrites;
 use App\Http\Middleware\RequireAuthMiddleware;
+use App\Http\Middleware\RequestTelemetry;
 use App\Http\Middleware\SafeResponses;
 use App\Http\Middleware\ThrottleSensitiveRequests;
 use Illuminate\Foundation\Application;
@@ -22,6 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->prepend(SafeResponses::class);
+        $middleware->prepend(RequestTelemetry::class);
         $middleware->web(replace: [
             ValidateCsrfToken::class => ProtectSensitiveLegacyWrites::class,
         ]);

@@ -198,7 +198,11 @@ final class StartupDirectory
     public static function fetchPortal(): array
     {
         try {
-            $response = Http::timeout(10)->acceptJson()->get(rtrim((string) config('services.portal.url'), '/').'/api/data/startups');
+            $client = Http::timeout(10)->acceptJson();
+            if ($traceparent = request()->attributes->get('traceparent')) {
+                $client->withHeader('traceparent', $traceparent);
+            }
+            $response = $client->get(rtrim((string) config('services.portal.url'), '/').'/api/data/startups');
         } catch (Throwable $e) {
             throw new DomainException('Portal tidak dapat dihubungi. Coba lagi nanti.');
         }

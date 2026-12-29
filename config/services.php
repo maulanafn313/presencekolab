@@ -1,6 +1,10 @@
 <?php
 
 return [
+    'observability' => [
+        'url' => env('OBSERVABILITY_PORTAL_URL'),
+        'key' => env('OBSERVABILITY_INGEST_KEY'),
+    ],
 
     /*
     |--------------------------------------------------------------------------
