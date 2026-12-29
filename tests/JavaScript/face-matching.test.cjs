@@ -14,7 +14,7 @@ function loadAttendance(labeled) {
     };
     context.window = context;
     vm.runInNewContext(fs.readFileSync('public/assets/js/attendance.js', 'utf8')
-        + '\nthis.__t = { buildFaceMatcher, secondBestDistance, MIN_MATCH_MARGIN, setLabeled: v => { labeledFaceDescriptors = v; faceMatcher = buildFaceMatcher(); } };', context);
+        + '\nthis.__t = { buildFaceMatcher, secondBestDistance, MIN_MATCH_MARGIN, smoothDescriptor, isUsableFace, resumeDetection, livenessState, setLabeled: v => { labeledFaceDescriptors = v; faceMatcher = buildFaceMatcher(); } };', context);
     context.__t.setLabeled(labeled);
     return context.__t;
 }
@@ -30,6 +30,32 @@ test('face close to two employees is flagged ambiguous; single-person gallery is
     assert.ok(t.secondBestDistance(face, 'A') - 0.14 < t.MIN_MATCH_MARGIN);
     const solo = loadAttendance([{ label: 'A', descriptors: [[0, 0]] }]);
     assert.strictEqual(solo.secondBestDistance(face, 'A'), Infinity);
+});
+
+test('matching averages recent frames, but never blends two people or survives a resume', () => {
+    const t = loadAttendance([]);
+    t.smoothDescriptor([0, 0]);
+    assert.deepStrictEqual([...t.smoothDescriptor([0.2, 0])], [0.1, 0]);
+    t.livenessState.consecutiveRecognitionFrames = 2;
+    assert.deepStrictEqual([...t.smoothDescriptor([0.9, 0])], [0.9, 0]);
+    assert.strictEqual(t.livenessState.consecutiveRecognitionFrames, 0);
+    t.livenessState.consecutiveRecognitionFrames = 3;
+    t.resumeDetection();
+    assert.strictEqual(t.livenessState.consecutiveRecognitionFrames, 0);
+    assert.deepStrictEqual([...t.smoothDescriptor([1, 0])], [1, 0]);
+});
+
+test('small or turned faces are not matched', () => {
+    const t = loadAttendance([]);
+    const face = (nose, width) => {
+        const positions = Array.from({ length: 68 }, () => ({ x: 0, y: 0 }));
+        positions[30].x = nose; positions[45].x = 100;
+        return { landmarks: { positions }, detection: { box: { width } } };
+    };
+    assert.ok(t.isUsableFace(face(50, 150)));
+    assert.ok(!t.isUsableFace(face(50, 30)));
+    assert.ok(!t.isUsableFace(face(85, 150)));
+    assert.ok(!t.isUsableFace(face(110, 150)));
 });
 
 test('descriptor cache key changes when a face embedding is re-registered', async () => {

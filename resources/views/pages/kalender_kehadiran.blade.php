@@ -190,6 +190,6 @@
         if (status) change({ status: status.dataset.status });
     });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open && document.getElementById('confirm-modal')?.classList.contains('hidden') !== false) closeCell(); });
-    window.renderAttendanceCalendar = () => { if (!data) load(); else render(); };
+    window.renderAttendanceCalendar = load; // selalu ambil ulang: data berubah setelah ACC request
 })();
 </script>

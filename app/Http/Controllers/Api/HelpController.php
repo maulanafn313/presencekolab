@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AdminHelpRequest;
 use App\Services\ApiListing;
+use App\Services\Attendance\HelpRequestDecision;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -157,7 +158,8 @@ class HelpController extends Controller
                 return response()->json(['ok' => false, 'message' => 'Request yang sudah diproses tidak dapat diubah.'], 400);
             }
 
-            $helpRequest->update($request->all());
+            // Status hanya lewat updateStatus() agar persetujuan selalu tercatat ke presensi.
+            $helpRequest->update($request->except(['status', 'admin_note', 'user_id']));
 
             return response()->json([
                 'ok' => true,
@@ -229,20 +231,14 @@ class HelpController extends Controller
                 ], 400);
             }
 
-            $helpRequest = AdminHelpRequest::find($id);
-            if (! $helpRequest) {
+            if (! app(HelpRequestDecision::class)->decide((int) $id, $request->status, $request->admin_note)) {
                 return response()->json(['ok' => false, 'message' => 'Permintaan tidak ditemukan.'], 404);
             }
-
-            $helpRequest->update([
-                'status' => $request->status,
-                'admin_note' => $request->admin_note ?? $helpRequest->admin_note,
-            ]);
 
             return response()->json([
                 'ok' => true,
                 'message' => 'Status bantuan berhasil diperbarui.',
-                'data' => $helpRequest,
+                'data' => AdminHelpRequest::find($id),
             ]);
         } catch (Exception $e) {
             if ($e instanceof ValidationException) {

@@ -1712,18 +1712,8 @@ async function renderLaporan(){
     const btnToggleToday = qs('#btn-toggle-today');
     const showTodayOnly = btnToggleToday && btnToggleToday.textContent.includes('Hari Ini');
     
-    // Calculate "today" with 5 AM reset (not midnight)
-    const now = new Date();
-    const currentHour = now.getHours();
-    let todayDate;
-    if (currentHour < 5) {
-        // Before 5 AM = still yesterday
-        const yesterday = new Date(now);
-        yesterday.setDate(yesterday.getDate() - 1);
-        todayDate = yesterday.toISOString().slice(0, 10);
-    } else {
-        todayDate = now.toISOString().slice(0, 10);
-    }
+    // Hari berganti jam 5 pagi. en-CA = YYYY-MM-DD waktu lokal; toISOString() memakai UTC, mundur sehari sebelum jam 07:00 WIB.
+    const todayDate = new Date(Date.now() - 5 * 3600 * 1000).toLocaleDateString('en-CA');
     
     const filtered = list.filter(a=>{
         const nameMatch = (a.nama||'').toLowerCase().includes(term);
@@ -3443,7 +3433,7 @@ function renderRekapData(data, m, y) {
 
     dataToShow.forEach(row => {
         const d = new Date(row.date);
-        const today = new Date().toISOString().slice(0, 10);
+        const today = new Date().toLocaleDateString('en-CA');
         const isFuture = row.date > today;
         const isToday = row.date === today;
         
